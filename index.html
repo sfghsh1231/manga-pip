@@ -279,6 +279,7 @@ function wrapText(ctx, text, maxWidth) {
 
 async function startPiPAndTranslate() {
   const video = document.getElementById("pipVideo");
+  const statusEl = document.getElementById("statusText");
   try {
     await video.play();
     if (video.webkitSetPresentationMode) {
@@ -286,11 +287,13 @@ async function startPiPAndTranslate() {
     } else if (document.pictureInPictureEnabled && !video.pictureInPictureElement) {
       await video.requestPictureInPicture();
     }
+    statusEl.innerText = "✅ 畫中畫懸浮窗已啟動！請切回 Tachimanga 敲兩下手機背面截圖翻譯";
+    currentPlainText = "✅ 懸浮窗已就緒！\n請回 Tachimanga 敲兩下手機背面";
   } catch (e) {
-    console.log("PiP 啟動提示:", e);
+    statusEl.innerText = "⚠️ 啟動畫中畫失敗：" + e.message;
   }
-  await readClipboardAndTranslate();
 }
+
 
 async function readClipboardAndTranslate() {
   const statusEl = document.getElementById("statusText");
