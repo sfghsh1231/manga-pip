@@ -81,11 +81,9 @@
 <video id="pipVideo" playsinline muted autoplay></video>
 <script>
 const APP_PASS = "9487";
-const CHANNEL_NAME = "yujun9487";
 let currentMode = localStorage.getItem("phonetic_mode") || "zhuyin";
 let currentRate = parseFloat(localStorage.getItem("voice_rate") || "1.0");
 let lastImageBase64 = "";
-let lastProcessedMsgId = "";
 let currentPlainText = "宇均好棒棒翻譯\n準備就緒，請敲手機背面截圖";
 let origEnglishText = "";
 let activeHighlightRange = null;
@@ -102,27 +100,6 @@ window.onload = () => {
   document.getElementById("apiKeyInput").value = localStorage.getItem("gemini_key") || "";
   document.getElementById("customRuleInput").value = localStorage.getItem("custom_rule") || "";
   initPiPCanvas();
-
-  setInterval(async () => {
-    try {
-      const resp = await fetch(`https://ntfy.sh{CHANNEL_NAME}/json?poll=1&since=1m`);
-      const rawText = await resp.text();
-      if (!rawText.trim()) return;
-      const lines = rawText.trim().split("\n");
-      for (let line of lines) {
-        const msg = JSON.parse(line);
-        if (msg.event === "message" && msg.message && msg.message.length > 100 && msg.id !== lastProcessedMsgId) {
-          lastProcessedMsgId = msg.id;
-          lastImageBase64 = msg.message.trim();
-          currentPlainText = "📥 已收到截圖！\n⏳ 正在極速辨識翻譯...";
-          document.getElementById("statusText").innerText = "📥 已收到截圖，極速翻譯中...";
-          callGemini(lastImageBase64);
-        }
-      }
-    } catch (e) {
-      document.getElementById("statusText").innerText = "⚠️ 頻道連線中：" + e.message;
-    }
-  }, 1500);
 };
 
 function unlockApp() {
@@ -163,108 +140,6 @@ function updateRate(v) {
   localStorage.setItem("voice_rate", currentRate);
   document.getElementById("rateLabel").innerText = currentRate.toFixed(1) + "x";
 }
-function initPiPCanvas() {
-  const canvas = document.getElementById("pipCanvas");
-  const video = document.getElementById("pipVideo");
-  const stream = canvas.captureStream(12);
-  video.srcObject = stream;
-  setInterval(drawPiPFrame, 100);
-}
-
-function drawPiPFrame() {
-  const canvas = document.getElementById("pipCanvas");
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#18181B";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.fillStyle = "#2563EB";
-  ctx.fillRect(0, 0, canvas.width, 42);
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = "bold 20px sans-serif";
-  ctx.fillText("宇均好棒棒翻譯 · 懸浮即時視窗", 18, 28);
-
-  const lines = currentPlainText.split("\n");
-  let y = 76;
-  let inOrig = false;
-  let origCharCursor = 0;
-
-  for (let line of lines) {
-    const tr = line.trim();
-    if (!tr) { y += 10; continue; }
-
-    if (tr === "【原文英文】") {
-      inOrig = true;
-      ctx.fillStyle = "#38BDF8";
-      ctx.font = "bold 22px sans-serif";
-      ctx.fillText(line, 18, y);
-      y += 28;
-      continue;
-    }
-
-    if (inOrig) {
-      if (tr.startsWith("【") || tr === "片語" || tr === "單字") {
-        inOrig = false;
-      } else {
-        const wrapped = wrapText(ctx, tr, canvas.width - 36);
-        for (let wLine of wrapped) {
-          if (y > canvas.height - 15) break;
-          ctx.font = "bold 21px sans-serif";
-          let x = 18;
-          for (let i = 0; i < wLine.length; i++) {
-            const ch = wLine.charAt(i);
-            const globalIdx = origCharCursor + i;
-            const chW = ctx.measureText(ch).width;
-            if (activeHighlightRange && globalIdx >= activeHighlightRange.at(0) && globalIdx < activeHighlightRange.at(1)) {
-              ctx.fillStyle = "#FACC15";
-              ctx.fillRect(x, y - 20, chW + 1, 25);
-              ctx.fillStyle = "#111827";
-            } else {
-              ctx.fillStyle = "#F3F4F6";
-            }
-            ctx.fillText(ch, x, y);
-            x += chW;
-          }
-          origCharCursor += wLine.length + 1;
-          y += 28;
-        }
-        continue;
-      }
-    }
-
-    if (tr.startsWith("【")) {
-      ctx.fillStyle = "#38BDF8";
-      ctx.font = "bold 22px sans-serif";
-    } else if (/^\s+[\s,]*[A-Za-z]/.test(line)) {
-      ctx.fillStyle = "#60A5FA";
-      ctx.font = "bold 21px sans-serif";
-    } else {
-      ctx.fillStyle = "#F3F4F6";
-      ctx.font = "20px sans-serif";
-    }
-    const wrapped = wrapText(ctx, line, canvas.width - 36);
-    for (let wLine of wrapped) {
-      if (y > canvas.height - 15) break;
-      ctx.fillText(wLine, 18, y);
-      y += 28;
-    }
-  }
-}
-
-function wrapText(ctx, text, maxWidth) {
-  let words = text.split("");
-  let lines = [], cur = "";
-  for (let ch of words) {
-    if (ctx.measureText(cur + ch).width > maxWidth) {
-      lines.push(cur);
-      cur = ch;
-    } else {
-      cur += ch;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines;
-}
-
 async function startPiPAndTranslate() {
   const video = document.getElementById("pipVideo");
   const statusEl = document.getElementById("statusText");
@@ -275,16 +150,29 @@ async function startPiPAndTranslate() {
     } else if (document.pictureInPictureEnabled && !video.pictureInPictureElement) {
       await video.requestPictureInPicture();
     }
-    statusEl.innerText = "✅ 畫中畫懸浮窗已啟動！請切回 Tachimanga 敲兩下手機背面";
-    currentPlainText = "✅ 懸浮窗已就緒！\n請回 Tachimanga 敲兩下手機背面";
   } catch (e) {
-    statusEl.innerText = "⚠️ 啟動畫中畫失敗：" + e.message;
+    console.log("PiP 提示:", e);
   }
-}
 
-function retranslateLast() {
-  if (lastImageBase64) callGemini(lastImageBase64);
-  else alert("尚未收到過漫畫截圖！");
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imgType = item.types.find(t => t.startsWith("image/"));
+      if (imgType) {
+        const blob = await item.getType(imgType);
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          lastImageBase64 = reader.result.split(",").at(1);
+          callGemini(lastImageBase64);
+        };
+        reader.readAsDataURL(blob);
+        return;
+      }
+    }
+    statusEl.innerText = "⚠️ 剪貼簿內沒有截圖，請先敲兩下手機背面截圖！";
+  } catch (err) {
+    statusEl.innerText = "⚠️ 請點上方「貼上」允許讀取剪貼簿截圖！";
+  }
 }
 async function callGemini(base64Data, retryCount = 0) {
   const rawKey = localStorage.getItem("gemini_key") || "";
