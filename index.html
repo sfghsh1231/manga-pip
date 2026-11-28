@@ -100,19 +100,28 @@ window.onload = () => {
   document.getElementById("apiKeyInput").value = localStorage.getItem("gemini_key") || "";
   document.getElementById("customRuleInput").value = localStorage.getItem("custom_rule") || "";
   initPiPCanvas();
-    function handleIncomingHash() {
+
+  function checkIncomingUrlImage() {
     const hash = window.location.hash;
-    if (hash && hash.startsWith("#img=")) {
-      const rawB64 = decodeURIComponent(hash.slice(5)).replace(/\s+/g, "");
+    if (hash && hash.includes("img=")) {
+      const idx = hash.indexOf("img=");
+      const rawB64 = decodeURIComponent(hash.slice(idx + 4)).replace(/\s+/g, "");
       if (rawB64.length > 50) {
         lastImageBase64 = rawB64;
         history.replaceState(null, "", window.location.pathname);
+        currentPlainText = "📥 已收到截圖 (" + rawB64.length + " 字)\n⏳ 正在呼叫 Gemini 翻譯...";
+        document.getElementById("statusText").innerText = "📥 已收到捷徑截圖，正在翻譯...";
         callGemini(lastImageBase64);
       }
     }
   }
-  handleIncomingHash();
-  window.addEventListener("hashchange", handleIncomingHash);
+
+  checkIncomingUrlImage();
+  window.addEventListener("hashchange", checkIncomingUrlImage);
+  // 每 0.4 秒主動巡檢一次網址列，防止 Safari 背景分頁漏接事件
+  setInterval(checkIncomingUrlImage, 400);
+};
+
 
 
   // 自動接收 iOS 捷徑透過 #img= 傳送過來的無痕截圖
@@ -125,7 +134,7 @@ window.onload = () => {
       setTimeout(() => callGemini(lastImageBase64), 200);
     }
   }
-};
+;
 
 
 function unlockApp() {
