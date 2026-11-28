@@ -50,7 +50,7 @@
     </div>
 
     <div class="btn-row">
-      <button class="btn-pip" onclick="startPiPAndTranslate()">🪟 讀取剪貼簿並開啟畫中畫懸浮窗</button>
+      <button class="btn-pip" onclick="startPiPAndTranslate()">🪟 開啟畫中畫懸浮窗</button>
     </div>
 
     <div class="btn-row">
@@ -72,7 +72,7 @@
   </div>
 
   <div class="card">
-    <div id="statusText" style="font-size:13px; color:#A7F3D0; margin-bottom:8px;">等待讀取剪貼簿截圖...（請在 Tachimanga 敲兩下手機背面）</div>
+    <div id="statusText" style="font-size:13px; color:#A7F3D0; margin-bottom:8px;">監聽頻道 yujun9487 中...（請在 Tachimanga 敲兩下手機背面）</div>
     <div id="resultBox">翻譯結果將顯示於此，並同步投射至畫中畫懸浮小窗。</div>
   </div>
 </div>
@@ -81,15 +81,14 @@
 <video id="pipVideo" playsinline muted autoplay></video>
 <script>
 const APP_PASS = "9487";
+const CHANNEL_NAME = "yujun9487";
 let currentMode = localStorage.getItem("phonetic_mode") || "zhuyin";
 let currentRate = parseFloat(localStorage.getItem("voice_rate") || "1.0");
 let lastImageBase64 = "";
+let lastProcessedMsgId = "";
 let currentPlainText = "宇均好棒棒翻譯\n準備就緒，請敲手機背面截圖";
 let origEnglishText = "";
 let activeHighlightRange = null;
-
-const CHANNEL_NAME = "yujun9487"; // 必須與 iPhone 捷徑裡的 https://ntfy.sh 後面名稱完全一致
-let lastProcessedMsgId = "";
 
 window.onload = () => {
   if (localStorage.getItem("unlocked") === "true") {
@@ -104,56 +103,27 @@ window.onload = () => {
   document.getElementById("customRuleInput").value = localStorage.getItem("custom_rule") || "";
   initPiPCanvas();
 
-  // 每 1.5 秒主動向雲端頻道抓取最新無痕截圖（比 SSE 更抗 iOS 背景休眠）
   setInterval(async () => {
     try {
-      const resp = await fetch(`https://ntfy.sh{CHANNEL_NAME}/json?poll=1&since=20s`);
+      const resp = await fetch(`https://ntfy.sh{CHANNEL_NAME}/json?poll=1&since=1m`);
       const rawText = await resp.text();
       if (!rawText.trim()) return;
       const lines = rawText.trim().split("\n");
       for (let line of lines) {
         const msg = JSON.parse(line);
-        if (msg.event === "message" && msg.attachment && msg.attachment.url && msg.id !== lastProcessedMsgId) {
+        if (msg.event === "message" && msg.message && msg.message.length > 100 && msg.id !== lastProcessedMsgId) {
           lastProcessedMsgId = msg.id;
-          currentPlainText = "📥 收到無痕截圖！\n⏳ 正在極速辨識翻譯...";
-          document.getElementById("statusText").innerText = "📥 收到無痕截圖，極速翻譯中...";
-          const imgResp = await fetch(msg.attachment.url);
-          const blob = await imgResp.blob();
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            lastImageBase64 = reader.result.split(",").at(1);
-            callGemini(lastImageBase64);
-          };
-          reader.readAsDataURL(blob);
+          lastImageBase64 = msg.message.trim();
+          currentPlainText = "📥 已收到截圖！\n⏳ 正在極速辨識翻譯...";
+          document.getElementById("statusText").innerText = "📥 已收到截圖，極速翻譯中...";
+          callGemini(lastImageBase64);
         }
       }
     } catch (e) {
-      // 忽略單次輪詢網路波動
+      document.getElementById("statusText").innerText = "⚠️ 頻道連線中：" + e.message;
     }
   }, 1500);
 };
-
-
-  checkIncomingUrlImage();
-  window.addEventListener("hashchange", checkIncomingUrlImage);
-  // 每 0.4 秒主動巡檢一次網址列，防止 Safari 背景分頁漏接事件
-  setInterval(checkIncomingUrlImage, 400);
-;
-
-
-
-  // 自動接收 iOS 捷徑透過 #img= 傳送過來的無痕截圖
-  const hash = window.location.hash;
-  if (hash && hash.startsWith("#img=")) {
-    const rawB64 = decodeURIComponent(hash.slice(5)).replace(/\s+/g, "");
-    if (rawB64.length > 50) {
-      lastImageBase64 = rawB64;
-      history.replaceState(null, "", window.location.pathname); // 清除網址列長字串
-      setTimeout(() => callGemini(lastImageBase64), 200);
-    }
-  }
-;
-
 
 function unlockApp() {
   if (document.getElementById("passInput").value === APP_PASS) {
@@ -305,43 +275,18 @@ async function startPiPAndTranslate() {
     } else if (document.pictureInPictureEnabled && !video.pictureInPictureElement) {
       await video.requestPictureInPicture();
     }
-    statusEl.innerText = "✅ 畫中畫懸浮窗已啟動！請切回 Tachimanga 敲兩下手機背面截圖翻譯";
+    statusEl.innerText = "✅ 畫中畫懸浮窗已啟動！請切回 Tachimanga 敲兩下手機背面";
     currentPlainText = "✅ 懸浮窗已就緒！\n請回 Tachimanga 敲兩下手機背面";
   } catch (e) {
     statusEl.innerText = "⚠️ 啟動畫中畫失敗：" + e.message;
   }
 }
 
-
-async function readClipboardAndTranslate() {
-  const statusEl = document.getElementById("statusText");
-  try {
-    const items = await navigator.clipboard.read();
-    for (const item of items) {
-      const imgType = item.types.find(t => t.startsWith("image/"));
-      if (imgType) {
-        const blob = await item.getType(imgType);
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          lastImageBase64 = reader.result.split(",").at(1);
-          callGemini(lastImageBase64);
-        };
-        reader.readAsDataURL(blob);
-        return;
-      }
-    }
-    statusEl.innerText = "⚠️ 剪貼簿內沒有圖片，請先敲兩下手機背面截圖！";
-  } catch (err) {
-    statusEl.innerText = "⚠️ 請點擊上方粉紅色按鈕授權讀取剪貼簿圖片。";
-  }
-}
-
 function retranslateLast() {
   if (lastImageBase64) callGemini(lastImageBase64);
-  else alert("尚未讀取過漫畫截圖！");
+  else alert("尚未收到過漫畫截圖！");
 }
 async function callGemini(base64Data, retryCount = 0) {
-  // 自動清除 API Key 前後與中間可能誤貼的空白或換行符號
   const rawKey = localStorage.getItem("gemini_key") || "";
   const apiKey = rawKey.replace(/[^A-Za-z0-9_\-]/g, "");
   if (!apiKey) {
@@ -407,7 +352,6 @@ ${pRule}
     renderInteractiveResult(out);
     statusEl.innerText = "✅ 翻譯完成！懸浮窗已同步更新（點擊藍色字可發音）";
   } catch (e) {
-    // 若因剛切換 App 導致網路瞬斷，自動等待 0.6 秒重試一次
     if (retryCount < 1) {
       setTimeout(() => callGemini(base64Data, retryCount + 1), 600);
       return;
@@ -416,7 +360,6 @@ ${pRule}
     currentPlainText = "❌ 翻譯失敗：\n" + e.message;
   }
 }
-
 
 function renderInteractiveResult(text, hlRange = null) {
   const box = document.getElementById("resultBox");
