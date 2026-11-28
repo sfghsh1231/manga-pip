@@ -88,6 +88,8 @@ let currentPlainText = "宇均好棒棒翻譯\n準備就緒，請敲手機背面
 let origEnglishText = "";
 let activeHighlightRange = null;
 
+const CHANNEL_NAME = "yujun9487"; // 必須與 iPhone 捷徑裡的 https://ntfy.sh 後面名稱完全一致
+
 window.onload = () => {
   if (localStorage.getItem("unlocked") === "true") {
     showMain();
@@ -101,20 +103,28 @@ window.onload = () => {
   document.getElementById("customRuleInput").value = localStorage.getItem("custom_rule") || "";
   initPiPCanvas();
 
-  function checkIncomingUrlImage() {
-    const hash = window.location.hash;
-    if (hash && hash.includes("img=")) {
-      const idx = hash.indexOf("img=");
-      const rawB64 = decodeURIComponent(hash.slice(idx + 4)).replace(/\s+/g, "");
-      if (rawB64.length > 50) {
-        lastImageBase64 = rawB64;
-        history.replaceState(null, "", window.location.pathname);
-        currentPlainText = "📥 已收到截圖 (" + rawB64.length + " 字)\n⏳ 正在呼叫 Gemini 翻譯...";
-        document.getElementById("statusText").innerText = "📥 已收到捷徑截圖，正在翻譯...";
-        callGemini(lastImageBase64);
+  // 即時監聽來自 iPhone 捷徑的無感背景截圖（SSE 串流）
+  const evtSource = new EventSource(`https://ntfy.sh${CHANNEL_NAME}/sse`);
+  evtSource.onmessage = async (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.attachment && msg.attachment.url) {
+        currentPlainText = "📥 收到無痕截圖！\n⏳ 正在呼叫 Gemini 翻譯...";
+        document.getElementById("statusText").innerText = "📥 收到無痕截圖，極速翻譯中...";
+        const imgResp = await fetch(msg.attachment.url);
+        const blob = await imgResp.blob();
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          lastImageBase64 = reader.result.split(",").at(1);
+          callGemini(lastImageBase64);
+        };
+        reader.readAsDataURL(blob);
       }
+    } catch (e) {
+      console.log("頻道訊息解析:", e);
     }
-  }
+  };
+};
 
   checkIncomingUrlImage();
   window.addEventListener("hashchange", checkIncomingUrlImage);
