@@ -100,6 +100,20 @@ window.onload = () => {
   document.getElementById("apiKeyInput").value = localStorage.getItem("gemini_key") || "";
   document.getElementById("customRuleInput").value = localStorage.getItem("custom_rule") || "";
   initPiPCanvas();
+    function handleIncomingHash() {
+    const hash = window.location.hash;
+    if (hash && hash.startsWith("#img=")) {
+      const rawB64 = decodeURIComponent(hash.slice(5)).replace(/\s+/g, "");
+      if (rawB64.length > 50) {
+        lastImageBase64 = rawB64;
+        history.replaceState(null, "", window.location.pathname);
+        callGemini(lastImageBase64);
+      }
+    }
+  }
+  handleIncomingHash();
+  window.addEventListener("hashchange", handleIncomingHash);
+
 
   // 自動接收 iOS 捷徑透過 #img= 傳送過來的無痕截圖
   const hash = window.location.hash;
@@ -296,8 +310,10 @@ function retranslateLast() {
   if (lastImageBase64) callGemini(lastImageBase64);
   else alert("尚未讀取過漫畫截圖！");
 }
-async function callGemini(base64Data) {
-  const apiKey = localStorage.getItem("gemini_key");
+async function callGemini(base64Data, retryCount = 0) {
+  // 自動清除 API Key 前後與中間可能誤貼的空白或換行符號
+  const rawKey = localStorage.getItem("gemini_key") || "";
+  const apiKey = rawKey.replace(/[^A-Za-z0-9_\-]/g, "");
   if (!apiKey) {
     alert("請先點擊右上角「⚙️ 設定」輸入您的 Gemini API Key！");
     toggleSettings();
@@ -306,7 +322,7 @@ async function callGemini(base64Data) {
 
   const statusEl = document.getElementById("statusText");
   statusEl.innerText = "⏳ 正在辨識漫畫氣泡並同步投射至懸浮窗...";
-  currentPlainText = "⏳ 正在極速辨識翻譯中...\n請稍候 1 秒...";
+  currentPlainText = "⏳ 正在極速辨識翻譯中...\n請稍候 1~2 秒...";
   activeHighlightRange = null;
 
   const customRule = localStorage.getItem("custom_rule") || "";
@@ -344,7 +360,8 @@ ${pRule}
     (簡短中文解釋)（詞性）　(N個音節：音節拆分)`;
 
   try {
-    const resp = await fetch(`https://googleapis.com{apiKey}`, {
+    const endpoint = "https://googleapis.com" + apiKey;
+    const resp = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -352,14 +369,24 @@ ${pRule}
       })
     });
     const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.error?.message || `HTTP ${resp.status}`);
+    }
     const out = data.candidates.at(0).content.parts.at(0).text;
     currentPlainText = out;
     renderInteractiveResult(out);
     statusEl.innerText = "✅ 翻譯完成！懸浮窗已同步更新（點擊藍色字可發音）";
   } catch (e) {
+    // 若因剛切換 App 導致網路瞬斷，自動等待 0.6 秒重試一次
+    if (retryCount < 1) {
+      setTimeout(() => callGemini(base64Data, retryCount + 1), 600);
+      return;
+    }
     statusEl.innerText = "❌ 翻譯失敗：" + e.message;
+    currentPlainText = "❌ 翻譯失敗：\n" + e.message;
   }
 }
+
 
 function renderInteractiveResult(text, hlRange = null) {
   const box = document.getElementById("resultBox");
