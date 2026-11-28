@@ -13,7 +13,8 @@
   .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
   button { flex: 1; min-width: 90px; padding: 10px 12px; border: none; border-radius: 8px; font-weight: bold; font-size: 14px; cursor: pointer; color: white; transition: 0.15s; }
   .btn-primary { background: #2563EB; }
-  .btn-pip { background: #EC4899; font-size: 15px; padding: 12px; }
+  .btn-paste { background: #F59E0B; font-size: 15px; padding: 13px; color: #111827; }
+  .btn-pip { background: #EC4899; font-size: 15px; padding: 13px; }
   .btn-speak { background: #10B981; }
   .btn-gray { background: #3F3F46; }
   .mode-btn { padding: 6px 8px; font-size: 12px; background: #3F3F46; color: #D1D5DB; }
@@ -50,7 +51,8 @@
     </div>
 
     <div class="btn-row">
-      <button class="btn-pip" onclick="startPiPAndTranslate()">🪟 開啟畫中畫懸浮窗</button>
+      <button class="btn-paste" onclick="pasteAndTranslate()">📋 1. 貼上截圖並翻譯</button>
+      <button class="btn-pip" onclick="openPiPOnly()">🪟 2. 開啟懸浮窗</button>
     </div>
 
     <div class="btn-row">
@@ -72,8 +74,8 @@
   </div>
 
   <div class="card">
-    <div id="statusText" style="font-size:13px; color:#A7F3D0; margin-bottom:8px;">監聽頻道 yujun9487 中...（請在 Tachimanga 敲兩下手機背面）</div>
-    <div id="resultBox">翻譯結果將顯示於此，並同步投射至畫中畫懸浮小窗。</div>
+    <div id="statusText" style="font-size:13px; color:#A7F3D0; margin-bottom:8px;">在 Tachimanga 敲兩下手機背面後，點上方「1. 貼上截圖並翻譯」</div>
+    <div id="resultBox">翻譯結果將顯示於此，點「2. 開啟懸浮窗」即可浮在漫畫上方觀看。</div>
   </div>
 </div>
 
@@ -84,7 +86,7 @@ const APP_PASS = "9487";
 let currentMode = localStorage.getItem("phonetic_mode") || "zhuyin";
 let currentRate = parseFloat(localStorage.getItem("voice_rate") || "1.0");
 let lastImageBase64 = "";
-let currentPlainText = "宇均好棒棒翻譯\n準備就緒，請敲手機背面截圖";
+let currentPlainText = "宇均好棒棒翻譯\n準備就緒，請先貼上截圖翻譯";
 let origEnglishText = "";
 let activeHighlightRange = null;
 
@@ -140,20 +142,111 @@ function updateRate(v) {
   localStorage.setItem("voice_rate", currentRate);
   document.getElementById("rateLabel").innerText = currentRate.toFixed(1) + "x";
 }
-async function startPiPAndTranslate() {
+function initPiPCanvas() {
+  const canvas = document.getElementById("pipCanvas");
   const video = document.getElementById("pipVideo");
-  const statusEl = document.getElementById("statusText");
-  try {
-    await video.play();
-    if (video.webkitSetPresentationMode) {
-      video.webkitSetPresentationMode("picture-in-picture");
-    } else if (document.pictureInPictureEnabled && !video.pictureInPictureElement) {
-      await video.requestPictureInPicture();
-    }
-  } catch (e) {
-    console.log("PiP 提示:", e);
-  }
+  const stream = canvas.captureStream(12);
+  video.srcObject = stream;
+  setInterval(drawPiPFrame, 100);
+}
 
+function drawPiPFrame() {
+  const canvas = document.getElementById("pipCanvas");
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#18181B";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#2563EB";
+  ctx.fillRect(0, 0, canvas.width, 42);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "bold 20px sans-serif";
+  ctx.fillText("宇均好棒棒翻譯 · 懸浮即時視窗", 18, 28);
+
+  const lines = currentPlainText.split("\n");
+  let y = 76;
+  let inOrig = false;
+  let origCharCursor = 0;
+
+  for (let line of lines) {
+    const tr = line.trim();
+    if (!tr) { y += 10; continue; }
+
+    if (tr === "【原文英文】") {
+      inOrig = true;
+      ctx.fillStyle = "#38BDF8";
+      ctx.font = "bold 22px sans-serif";
+      ctx.fillText(line, 18, y);
+      y += 28;
+      continue;
+    }
+
+    if (inOrig) {
+      if (tr.startsWith("【") || tr === "片語" || tr === "單字") {
+        inOrig = false;
+      } else {
+        const wrapped = wrapText(ctx, tr, canvas.width - 36);
+        for (let wLine of wrapped) {
+          if (y > canvas.height - 15) break;
+          ctx.font = "bold 21px sans-serif";
+          let x = 18;
+          for (let i = 0; i < wLine.length; i++) {
+            const ch = wLine.charAt(i);
+            const globalIdx = origCharCursor + i;
+            const chW = ctx.measureText(ch).width;
+            if (activeHighlightRange && globalIdx >= activeHighlightRange.at(0) && globalIdx < activeHighlightRange.at(1)) {
+              ctx.fillStyle = "#FACC15";
+              ctx.fillRect(x, y - 20, chW + 1, 25);
+              ctx.fillStyle = "#111827";
+            } else {
+              ctx.fillStyle = "#F3F4F6";
+            }
+            ctx.fillText(ch, x, y);
+            x += chW;
+          }
+          origCharCursor += wLine.length + 1;
+          y += 28;
+        }
+        continue;
+      }
+    }
+
+    if (tr.startsWith("【")) {
+      ctx.fillStyle = "#38BDF8";
+      ctx.font = "bold 22px sans-serif";
+    } else if (/^\s+[\s,]*[A-Za-z]/.test(line)) {
+      ctx.fillStyle = "#60A5FA";
+      ctx.font = "bold 21px sans-serif";
+    } else {
+      ctx.fillStyle = "#F3F4F6";
+      ctx.font = "20px sans-serif";
+    }
+    const wrapped = wrapText(ctx, line, canvas.width - 36);
+    for (let wLine of wrapped) {
+      if (y > canvas.height - 15) break;
+      ctx.fillText(wLine, 18, y);
+      y += 28;
+    }
+  }
+}
+
+function wrapText(ctx, text, maxWidth) {
+  let words = text.split("");
+  let lines = [], cur = "";
+  for (let ch of words) {
+    if (ctx.measureText(cur + ch).width > maxWidth) {
+      lines.push(cur);
+      cur = ch;
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+// 按鈕 1：擁有獨立手勢權限，專門讀取剪貼簿截圖並翻譯
+async function pasteAndTranslate() {
+  const statusEl = document.getElementById("statusText");
   try {
     const items = await navigator.clipboard.read();
     for (const item of items) {
@@ -169,10 +262,32 @@ async function startPiPAndTranslate() {
         return;
       }
     }
-    statusEl.innerText = "⚠️ 剪貼簿內沒有截圖，請先敲兩下手機背面截圖！";
+    statusEl.innerText = "⚠️ 剪貼簿內沒有圖片，請先敲兩下手機背面截圖！";
   } catch (err) {
-    statusEl.innerText = "⚠️ 請點上方「貼上」允許讀取剪貼簿截圖！";
+    statusEl.innerText = "⚠️ 請點上方「貼上」允許讀取剪貼簿圖片！";
   }
+}
+
+// 按鈕 2：擁有獨立手勢權限，100% 穩定開啟畫中畫懸浮窗
+async function openPiPOnly() {
+  const video = document.getElementById("pipVideo");
+  const statusEl = document.getElementById("statusText");
+  try {
+    await video.play();
+    if (video.webkitSetPresentationMode) {
+      video.webkitSetPresentationMode("picture-in-picture");
+    } else if (document.pictureInPictureEnabled && !video.pictureInPictureElement) {
+      await video.requestPictureInPicture();
+    }
+    statusEl.innerText = "✅ 畫中畫懸浮窗已開啟！請切回 Tachimanga 繼續看漫畫";
+  } catch (e) {
+    statusEl.innerText = "⚠️ 啟動畫中畫失敗：" + e.message;
+  }
+}
+
+function retranslateLast() {
+  if (lastImageBase64) callGemini(lastImageBase64);
+  else alert("尚未讀取過漫畫截圖！");
 }
 async function callGemini(base64Data, retryCount = 0) {
   const rawKey = localStorage.getItem("gemini_key") || "";
@@ -238,7 +353,7 @@ ${pRule}
     const out = data.candidates.at(0).content.parts.at(0).text;
     currentPlainText = out;
     renderInteractiveResult(out);
-    statusEl.innerText = "✅ 翻譯完成！懸浮窗已同步更新（點擊藍色字可發音）";
+    statusEl.innerText = "✅ 翻譯完成！請點「🪟 2. 開啟懸浮窗」並切回漫畫";
   } catch (e) {
     if (retryCount < 1) {
       setTimeout(() => callGemini(base64Data, retryCount + 1), 600);
