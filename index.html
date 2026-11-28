@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>宇均好棒棒翻譯 (iOS 畫中畫懸浮版)</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", sans-serif; }
+  body { margin: 0; background: #121212; color: #F3F4F6; padding: 14px; }
+  .card { background: #1E1E1E; border-radius: 12px; padding: 14px; margin-bottom: 12px; border: 1px solid #2E2E2E; }
+  h2 { margin: 0 0 10px 0; font-size: 17px; color: #38BDF8; display: flex; justify-content: space-between; align-items: center; }
+  input, select, textarea { width: 100%; background: #2A2A2A; color: #FFF; border: 1px solid #3F3F46; border-radius: 8px; padding: 10px; font-size: 14px; margin-bottom: 8px; }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  button { flex: 1; min-width: 90px; padding: 10px 12px; border: none; border-radius: 8px; font-weight: bold; font-size: 14px; cursor: pointer; color: white; transition: 0.15s; }
+  .btn-primary { background: #2563EB; }
+  .btn-pip { background: #EC4899; font-size: 15px; padding: 12px; }
+  .btn-speak { background: #10B981; }
+  .btn-gray { background: #3F3F46; }
+  .mode-btn { padding: 6px 8px; font-size: 12px; background: #3F3F46; color: #D1D5DB; }
+  .mode-btn.active { background: #2563EB; color: #FFF; }
+  #resultBox { white-space: pre-wrap; line-height: 1.65; font-size: 15px; background: #18181B; padding: 12px; border-radius: 10px; min-height: 180px; }
+  .clickable { color: #60A5FA; text-decoration: underline; cursor: pointer; font-weight: bold; }
+  .highlight { background: #FACC15; color: #111827; border-radius: 3px; padding: 0 2px; }
+  .slider-row { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0; }
+  input[type=range] { flex: 1; margin: 0; }
+  #pipCanvas, #pipVideo { position: fixed; width: 1px; height: 1px; opacity: 0.01; pointer-events: none; }
+</style>
+</head>
+<body>
+
+<div id="lockScreen" class="card" style="display:none;">
+  <h2>🔒 宇均好棒棒翻譯 · 專屬解鎖</h2>
+  <input type="password" id="passInput" placeholder="請輸入專屬通行密碼">
+  <button class="btn-primary" onclick="unlockApp()">解鎖進入</button>
+</div>
+
+<div id="mainApp" style="display:none;">
+  <div class="card">
+    <h2>
+      <span>📱 宇均翻譯 · 懸浮版</span>
+      <button class="btn-gray" style="flex:0; font-size:12px; padding:5px 10px;" onclick="toggleSettings()">⚙️ 設定</button>
+    </h2>
+
+    <div id="settingsPanel" style="display:none; border-bottom:1px solid #333; padding-bottom:10px; margin-bottom:10px;">
+      <label style="font-size:12px; color:#9CA3AF;">Gemini API Key（僅存於本機瀏覽器）：</label>
+      <input type="password" id="apiKeyInput" placeholder="貼上 AIzaSy... 金鑰">
+      <label style="font-size:12px; color:#9CA3AF;">自訂翻譯規則：</label>
+      <textarea id="customRuleInput" rows="2" placeholder="例如：人名請音譯、保持武俠口吻..."></textarea>
+      <button class="btn-primary" onclick="saveSettings()">💾 儲存設定</button>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-pip" onclick="startPiPAndTranslate()">🪟 讀取剪貼簿並開啟畫中畫懸浮窗</button>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-speak" onclick="speakFullText()">🔊 朗讀整句 (同步反白)</button>
+      <button class="btn-gray" onclick="retranslateLast()">🔄 重翻</button>
+    </div>
+
+    <div class="slider-row">
+      <span>🎚️ 語速：<b id="rateLabel" style="color:#38BDF8;">1.0x</b></span>
+      <input type="range" id="rateSlider" min="0.5" max="1.5" step="0.1" value="1.0" oninput="updateRate(this.value)">
+    </div>
+
+    <div class="btn-row" style="margin-top:8px;">
+      <button class="mode-btn" id="m_zhuyin" onclick="setMode('zhuyin')">台灣注音</button>
+      <button class="mode-btn" id="m_ipa" onclick="setMode('ipa')">國際音標</button>
+      <button class="mode-btn" id="m_kk" onclick="setMode('kk')">KK音標</button>
+      <button class="mode-btn" id="m_romaji" onclick="setMode('romaji')">羅馬拼音</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="statusText" style="font-size:13px; color:#A7F3D0; margin-bottom:8px;">等待讀取剪貼簿截圖...（請在 Tachimanga 敲兩下手機背面）</div>
+    <div id="resultBox">翻譯結果將顯示於此，並同步投射至畫中畫懸浮小窗。</div>
+  </div>
+</div>
+
+<canvas id="pipCanvas" width="720" height="460"></canvas>
+<video id="pipVideo" playsinline muted autoplay></video>
+<script>
+const APP_PASS = "9487";
+let currentMode = localStorage.getItem("phonetic_mode") || "zhuyin";
+let currentRate = parseFloat(localStorage.getItem("voice_rate") || "1.0");
+let lastImageBase64 = "";
+let currentPlainText = "宇均好棒棒翻譯\n準備就緒，請敲手機背面截圖";
+let origEnglishText = "";
+let activeHighlightRange = null;
+
+window.onload = () => {
+  if (localStorage.getItem("unlocked") === "true") {
+    showMain();
+  } else {
+    document.getElementById("lockScreen").style.display = "block";
+  }
+  setMode(currentMode);
+  document.getElementById("rateSlider").value = currentRate;
+  document.getElementById("rateLabel").innerText = currentRate.toFixed(1) + "x";
+  document.getElementById("apiKeyInput").value = localStorage.getItem("gemini_key") || "";
+  document.getElementById("customRuleInput").value = localStorage.getItem("custom_rule") || "";
+  initPiPCanvas();
+
+  if (new URLSearchParams(window.location.search).get("auto") === "1") {
+    setTimeout(() => readClipboardAndTranslate(), 300);
+  }
+};
+
+function unlockApp() {
+  if (document.getElementById("passInput").value === APP_PASS) {
+    localStorage.setItem("unlocked", "true");
+    showMain();
+  } else {
+    alert("密碼錯誤！");
+  }
+}
+
+function showMain() {
+  document.getElementById("lockScreen").style.display = "none";
+  document.getElementById("mainApp").style.display = "block";
+}
+
+function toggleSettings() {
+  const p = document.getElementById("settingsPanel");
+  p.style.display = p.style.display === "none" ? "block" : "none";
+}
+
+function saveSettings() {
+  localStorage.setItem("gemini_key", document.getElementById("apiKeyInput").value.trim());
+  localStorage.setItem("custom_rule", document.getElementById("customRuleInput").value.trim());
+  alert("設定已儲存！");
+  toggleSettings();
+}
+
+function setMode(m) {
+  currentMode = m;
+  localStorage.setItem("phonetic_mode", m);
+  document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+  document.getElementById("m_" + m).classList.add("active");
+}
+
+function updateRate(v) {
+  currentRate = parseFloat(v);
+  localStorage.setItem("voice_rate", currentRate);
+  document.getElementById("rateLabel").innerText = currentRate.toFixed(1) + "x";
+}
+function initPiPCanvas() {
+  const canvas = document.getElementById("pipCanvas");
+  const video = document.getElementById("pipVideo");
+  const stream = canvas.captureStream(12);
+  video.srcObject = stream;
+  setInterval(drawPiPFrame, 100);
+}
+
+function drawPiPFrame() {
+  const canvas = document.getElementById("pipCanvas");
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#18181B";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#2563EB";
+  ctx.fillRect(0, 0, canvas.width, 42);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "bold 20px sans-serif";
+  ctx.fillText("宇均好棒棒翻譯 · 懸浮即時視窗", 18, 28);
+
+  const lines = currentPlainText.split("\n");
+  let y = 76;
+  let inOrig = false;
+  let origCharCursor = 0;
+
+  for (let line of lines) {
+    const tr = line.trim();
+    if (!tr) { y += 10; continue; }
+
+    if (tr === "【原文英文】") {
+      inOrig = true;
+      ctx.fillStyle = "#38BDF8";
+      ctx.font = "bold 22px sans-serif";
+      ctx.fillText(line, 18, y);
+      y += 28;
+      continue;
+    }
+
+    if (inOrig) {
+      if (tr.startsWith("【") || tr === "片語" || tr === "單字") {
+        inOrig = false;
+      } else {
+        const wrapped = wrapText(ctx, tr, canvas.width - 36);
+        for (let wLine of wrapped) {
+          if (y > canvas.height - 15) break;
+          ctx.font = "bold 21px sans-serif";
+          let x = 18;
+          for (let i = 0; i < wLine.length; i++) {
+            const ch = wLine.charAt(i);
+            const globalIdx = origCharCursor + i;
+            const chW = ctx.measureText(ch).width;
+            if (activeHighlightRange && globalIdx >= activeHighlightRange.at(0) && globalIdx < activeHighlightRange.at(1)) {
+              ctx.fillStyle = "#FACC15";
+              ctx.fillRect(x, y - 20, chW + 1, 25);
+              ctx.fillStyle = "#111827";
+            } else {
+              ctx.fillStyle = "#F3F4F6";
+            }
+            ctx.fillText(ch, x, y);
+            x += chW;
+          }
+          origCharCursor += wLine.length + 1;
+          y += 28;
+        }
+        continue;
+      }
+    }
+
+    if (tr.startsWith("【")) {
+      ctx.fillStyle = "#38BDF8";
+      ctx.font = "bold 22px sans-serif";
+    } else if (/^\s+[\s,]*[A-Za-z]/.test(line)) {
+      ctx.fillStyle = "#60A5FA";
+      ctx.font = "bold 21px sans-serif";
+    } else {
+      ctx.fillStyle = "#F3F4F6";
+      ctx.font = "20px sans-serif";
+    }
+    const wrapped = wrapText(ctx, line, canvas.width - 36);
+    for (let wLine of wrapped) {
+      if (y > canvas.height - 15) break;
+      ctx.fillText(wLine, 18, y);
+      y += 28;
+    }
+  }
+}
+
+function wrapText(ctx, text, maxWidth) {
+  let words = text.split("");
+  let lines = [], cur = "";
+  for (let ch of words) {
+    if (ctx.measureText(cur + ch).width > maxWidth) {
+      lines.push(cur);
+      cur = ch;
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+async function startPiPAndTranslate() {
+  const video = document.getElementById("pipVideo");
+  try {
+    await video.play();
+    if (video.webkitSetPresentationMode) {
+      video.webkitSetPresentationMode("picture-in-picture");
+    } else if (document.pictureInPictureEnabled && !video.pictureInPictureElement) {
+      await video.requestPictureInPicture();
+    }
+  } catch (e) {
+    console.log("PiP 啟動提示:", e);
+  }
+  await readClipboardAndTranslate();
+}
+
+async function readClipboardAndTranslate() {
+  const statusEl = document.getElementById("statusText");
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imgType = item.types.find(t => t.startsWith("image/"));
+      if (imgType) {
+        const blob = await item.getType(imgType);
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          lastImageBase64 = reader.result.split(",").at(1);
+          callGemini(lastImageBase64);
+        };
+        reader.readAsDataURL(blob);
+        return;
+      }
+    }
+    statusEl.innerText = "⚠️ 剪貼簿內沒有圖片，請先敲兩下手機背面截圖！";
+  } catch (err) {
+    statusEl.innerText = "⚠️ 請點擊上方粉紅色按鈕授權讀取剪貼簿圖片。";
+  }
+}
+
+function retranslateLast() {
+  if (lastImageBase64) callGemini(lastImageBase64);
+  else alert("尚未讀取過漫畫截圖！");
+}
+async function callGemini(base64Data) {
+  const apiKey = localStorage.getItem("gemini_key");
+  if (!apiKey) {
+    alert("請先點擊右上角「⚙️ 設定」輸入您的 Gemini API Key！");
+    toggleSettings();
+    return;
+  }
+
+  const statusEl = document.getElementById("statusText");
+  statusEl.innerText = "⏳ 正在辨識漫畫氣泡並同步投射至懸浮窗...";
+  currentPlainText = "⏳ 正在極速辨識翻譯中...\n請稍候 1 秒...";
+  activeHighlightRange = null;
+
+  const customRule = localStorage.getItem("custom_rule") || "";
+  const customSec = customRule ? `\n【使用者額外規則】：${customRule}` : "";
+
+  let pRule = "";
+  if (currentMode === "ipa") pRule = "4. 中括號 [ ] 內必須使用標準國際音標 IPA（如 [lʊk]），嚴禁使用注音或羅馬拼音。";
+  else if (currentMode === "kk") pRule = "4. 中括號 [ ] 內必須使用台灣美式英語教學標準 KK 音標（如 [lʊk]、[si]），嚴禁使用長音冒號 ː 或注音。";
+  else if (currentMode === "romaji") pRule = "4. 中括號 [ ] 內必須使用羅馬拼音諧音（如 [luk]），嚴禁使用注音或 IPA。";
+  else pRule = "4. 中括號 [ ] 內必須使用台灣注音符號（ㄅㄆㄇㄈ）標示自然發音諧音（如 LOOK [ㄌㄨˋ ㄎㄜ˙]），嚴禁使用 IPA 或羅馬拼音。";
+
+  const prompt = `請辨識這張漫畫截圖中的所有英文對話文字，並嚴格按照下方格式輸出繁體中文解析（不要多餘開場白）：
+【重要規則】：
+1. 第二段「【中文翻譯】」必須 100% 翻譯成自然流暢的繁體中文，嚴禁夾雜任何英文字母或單字！
+2. 「片語」區塊必須完整拆解整句英文的所有意群與語塊，每個片語維持兩行：第一行為正常大小寫英文，第二行為「繁體中文意思（結構詞性；這段片語在當前對話語境中的具體語氣或作用）」。結構詞性只能從 [名詞片語、動詞片語、形容詞片語、副詞片語、介系詞片語、主動詞結構、子句結構、感嘆詞片語、慣用語] 中挑選一個。
+3. 「單字」區塊依句子順序列出句中每一個單字。
+${pRule}
+5. 每個片語、單字之間空一行。${customSec}
+
+【嚴格輸出格式】：
+【原文英文】
+(英文句子全大寫)
+
+【中文翻譯】
+(100% 繁體中文翻譯)
+
+片語
+
+    (意群或片語)
+    (繁體中文意思)（結構詞性；語境作用）
+
+單字
+
+    (單字全大寫) [音標]
+    (簡短中文解釋)（詞性）　(N個音節：音節拆分)`;
+
+  try {
+    const resp = await fetch(`https://googleapis.com{apiKey}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: base64Data } }] }]
+      })
+    });
+    const data = await resp.json();
+    const out = data.candidates.at(0).content.parts.at(0).text;
+    currentPlainText = out;
+    renderInteractiveResult(out);
+    statusEl.innerText = "✅ 翻譯完成！懸浮窗已同步更新（點擊藍色字可發音）";
+  } catch (e) {
+    statusEl.innerText = "❌ 翻譯失敗：" + e.message;
+  }
+}
+
+function renderInteractiveResult(text, hlRange = null) {
+  const box = document.getElementById("resultBox");
+  const lines = text.split("\n");
+  let inOrig = false, origArr = [], origCursor = 0;
+
+  const htmlLines = lines.map(line => {
+    const tr = line.trim();
+    if (tr === "【原文英文】") { inOrig = true; return `<b style="color:#38BDF8;">${line}</b>`; }
+    if (inOrig) {
+      if (tr.startsWith("【") || tr === "片語" || tr === "單字") {
+        inOrig = false;
+      } else if (tr) {
+        origArr.push(tr);
+        let renderedOrig = tr;
+        if (hlRange && hlRange.at(1) > origCursor && hlRange.at(0) < origCursor + tr.length) {
+          const s = Math.max(0, hlRange.at(0) - origCursor);
+          const e = Math.min(tr.length, hlRange.at(1) - origCursor);
+          renderedOrig = tr.slice(0, s) + `<span class="highlight">${tr.slice(s, e)}</span>` + tr.slice(e);
+        }
+        origCursor += tr.length + 1;
+        return renderedOrig;
+      }
+    }
+    const m = line.match(/^(\s+[\s,]*)([A-Za-z](?:[A-Za-z0-9',\.\?\!\-\s]*[A-Za-z0-9,\.\?\!])?)(?:\s*\[|\s*（|\s*\(|$)/);
+    if (m) {
+      const lead = m.at(1);
+      const phrase = m.at(2).trim();
+      const safePhrase = phrase.replace(/'/g, "\\'");
+      return `${lead}<span class="clickable" onclick="speakWord('${safePhrase}')">${phrase}</span>${line.slice(lead.length + m.at(2).length)}`;
+    }
+    return line;
+  });
+  origEnglishText = origArr.join(" ");
+  box.innerHTML = htmlLines.join("\n");
+}
+
+function speakWord(txt) {
+  window.speechSynthesis.cancel();
+  activeHighlightRange = null;
+  const u = new SpeechSynthesisUtterance(txt);
+  u.lang = "en-US";
+  u.rate = currentRate;
+  window.speechSynthesis.speak(u);
+}
+
+function speakFullText() {
+  if (!origEnglishText) return;
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(origEnglishText);
+  u.lang = "en-US";
+  u.rate = currentRate;
+
+  u.onboundary = (event) => {
+    if (event.name === "word") {
+      const start = event.charIndex;
+      const len = event.charLength || (origEnglishText.slice(start).match(/^\S+/) || [""]).at(0).length;
+      activeHighlightRange = [start, start + len];
+      renderInteractiveResult(currentPlainText, activeHighlightRange);
+    }
+  };
+  u.onend = () => {
+    activeHighlightRange = null;
+    renderInteractiveResult(currentPlainText, null);
+  };
+  window.speechSynthesis.speak(u);
+}
+</script>
+</body>
+</html>
