@@ -290,8 +290,9 @@ function retranslateLast() {
   else alert("尚未讀取過漫畫截圖！");
 }
 async function callGemini(base64Data, retryCount = 0) {
+  // 保留英數字、底線、連字號與點號（支援 AQ. 開頭與 AIza 開頭金鑰）
   const rawKey = localStorage.getItem("gemini_key") || "";
-  const apiKey = rawKey.replace(/[^A-Za-z0-9_\-]/g, "");
+  const apiKey = rawKey.replace(/[^A-Za-z0-9_\-\.]/g, "");
   if (!apiKey) {
     alert("請先點擊右上角「⚙️ 設定」輸入您的 Gemini API Key！");
     toggleSettings();
@@ -338,13 +339,28 @@ ${pRule}
     (簡短中文解釋)（詞性）　(N個音節：音節拆分)`;
 
   try {
-    const endpoint = "https://googleapis.com" + apiKey;
+    // 自動判斷 AQ. 開頭 (Vertex AI Express) 與 AIza 開頭 (AI Studio) 端點
+    const endpoint = apiKey.startsWith("AQ.")
+      ? "https://googleapis.com" + apiKey
+      : "https://googleapis.com" + apiKey;
+
+    const bodyPayload = apiKey.startsWith("AQ.")
+      ? {
+          contents: [{
+            role: "user",
+            parts: [{ text: prompt }, { inlineData: { mimeType: "image/jpeg", data: base64Data } }]
+          }]
+        }
+      : {
+          contents: [{
+            parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: base64Data } }]
+          }]
+        };
+
     const resp = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: base64Data } }] }]
-      })
+      body: JSON.stringify(bodyPayload)
     });
     const data = await resp.json();
     if (!resp.ok) {
@@ -363,6 +379,7 @@ ${pRule}
     currentPlainText = "❌ 翻譯失敗：\n" + e.message;
   }
 }
+
 
 function renderInteractiveResult(text, hlRange = null) {
   const box = document.getElementById("resultBox");
