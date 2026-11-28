@@ -89,6 +89,7 @@ let origEnglishText = "";
 let activeHighlightRange = null;
 
 const CHANNEL_NAME = "yujun9487"; // 必須與 iPhone 捷徑裡的 https://ntfy.sh 後面名稱完全一致
+let lastProcessedMsgId = "";
 
 window.onload = () => {
   if (localStorage.getItem("unlocked") === "true") {
@@ -103,28 +104,35 @@ window.onload = () => {
   document.getElementById("customRuleInput").value = localStorage.getItem("custom_rule") || "";
   initPiPCanvas();
 
-  // 即時監聽來自 iPhone 捷徑的無感背景截圖（SSE 串流）
-  const evtSource = new EventSource(`https://ntfy.sh${CHANNEL_NAME}/sse`);
-  evtSource.onmessage = async (event) => {
+  // 每 1.5 秒主動向雲端頻道抓取最新無痕截圖（比 SSE 更抗 iOS 背景休眠）
+  setInterval(async () => {
     try {
-      const msg = JSON.parse(event.data);
-      if (msg.attachment && msg.attachment.url) {
-        currentPlainText = "📥 收到無痕截圖！\n⏳ 正在呼叫 Gemini 翻譯...";
-        document.getElementById("statusText").innerText = "📥 收到無痕截圖，極速翻譯中...";
-        const imgResp = await fetch(msg.attachment.url);
-        const blob = await imgResp.blob();
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          lastImageBase64 = reader.result.split(",").at(1);
-          callGemini(lastImageBase64);
-        };
-        reader.readAsDataURL(blob);
+      const resp = await fetch(`https://ntfy.sh{CHANNEL_NAME}/json?poll=1&since=20s`);
+      const rawText = await resp.text();
+      if (!rawText.trim()) return;
+      const lines = rawText.trim().split("\n");
+      for (let line of lines) {
+        const msg = JSON.parse(line);
+        if (msg.event === "message" && msg.attachment && msg.attachment.url && msg.id !== lastProcessedMsgId) {
+          lastProcessedMsgId = msg.id;
+          currentPlainText = "📥 收到無痕截圖！\n⏳ 正在極速辨識翻譯...";
+          document.getElementById("statusText").innerText = "📥 收到無痕截圖，極速翻譯中...";
+          const imgResp = await fetch(msg.attachment.url);
+          const blob = await imgResp.blob();
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            lastImageBase64 = reader.result.split(",").at(1);
+            callGemini(lastImageBase64);
+          };
+          reader.readAsDataURL(blob);
+        }
       }
     } catch (e) {
-      console.log("頻道訊息解析:", e);
+      // 忽略單次輪詢網路波動
     }
-  };
+  }, 1500);
 };
+
 
   checkIncomingUrlImage();
   window.addEventListener("hashchange", checkIncomingUrlImage);
